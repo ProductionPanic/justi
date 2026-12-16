@@ -1,0 +1,54 @@
+version: 2
+
+builds:
+  - main: ./cmd/justi
+    binary: justi
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+      - LICENSE
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github
+
+homebrew_casks:
+  - name: justi
+    binaries: [justi]
+    homepage: https://github.com/ProductionPanic/justi
+    description: Run just recipes and fill in the arguments you left out
+    directory: Casks
+    commit_msg_template: "Update {{ .ProjectName }} to {{ .Tag }}"
+    dependencies:
+      - formula: just
+    repository:
+      owner: ProductionPanic
+      name: homebrew-tap
+      branch: main
+      # Pushed with a deploy key that only has write access to the tap.
+      git:
+        url: git@github.com:ProductionPanic/homebrew-tap.git
+        private_key: "{{ .Env.TAP_DEPLOY_KEY }}"
+    hooks:
+      post:
+        # The binaries aren't Apple-signed; clear the quarantine flag so
+        # macOS doesn't block them. Uses Homebrew's install-steps DSL.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ "{{" }}staged_path{{ "}}" }}/justi"], must_succeed: false
+          end
