@@ -82,7 +82,7 @@ func parseKeys(b []byte) (keys []string) {
 }
 
 // clip cuts a line to the terminal width, not counting colour codes, so a
-// redraw never loses track of wrapped lines.
+// line never wraps and pushes the rest of the view down.
 func clip(s string, width int) string {
 	var b strings.Builder
 	n, inCode := 0, false
@@ -102,7 +102,8 @@ func clip(s string, width int) string {
 	return b.String()
 }
 
-// loop draws the view inline on stderr until the key handler is done.
+// loop draws the view on the alternate screen of stderr until the key
+// handler is done, so the shell's own screen is left as it was.
 func loop(view func(width, height int) []string, key func(string) (done bool, err error)) error {
 	restore, err := makeRaw()
 	if err != nil {
@@ -110,27 +111,27 @@ func loop(view func(width, height int) []string, key func(string) (done bool, er
 	}
 	defer restore()
 	out := os.Stderr
-	fmt.Fprint(out, "\x1b[?25l")
-	defer fmt.Fprint(out, "\x1b[?25h")
-
-	drawn := 0
-	clear := func() {
-		if drawn > 0 {
-			fmt.Fprintf(out, "\x1b[%dA", drawn)
-		}
-		fmt.Fprint(out, "\r\x1b[J")
-	}
-	defer func() { clear() }()
+	// Enter the alternate screen and hide the cursor; undo both on the way out.
+	fmt.Fprint(out, "\x1b[?1049h\x1b[?25l")
+	defer fmt.Fprint(out, "\x1b[?25h\x1b[?1049l")
 
 	buf := make([]byte, 1024)
 	for {
 		w, h := termSize()
 		lines := view(w, h)
-		clear()
-		for _, l := range lines {
-			fmt.Fprint(out, clip(l, w), "\r\n")
+		if len(lines) > h {
+			lines = lines[:h]
 		}
-		drawn = len(lines)
+		var b strings.Builder
+		b.WriteString("\x1b[H")
+		for i, l := range lines {
+			if i > 0 {
+				b.WriteString("\r\n")
+			}
+			b.WriteString(clip(l, w) + "\x1b[K")
+		}
+		b.WriteString("\x1b[J")
+		fmt.Fprint(out, b.String())
 
 		n, err := os.Stdin.Read(buf)
 		if err != nil {
@@ -171,7 +172,7 @@ func pick(s recipeSet) (*Recipe, error) {
 	}
 	view := func(_, h int) []string {
 		lines := []string{accent("just ") + filter + inverse(" ")}
-		rows := max(min(h-4, 15), 1)
+		rows := max(h-2, 1)
 		start := max(0, cursor-rows+1)
 		for i := start; i < min(start+rows, len(matches)); i++ {
 			r := matches[i]
